@@ -22,8 +22,11 @@ Como o processo exige a assinatura do hóspede, o fluxo foi revisto. A assinatur
 
 1. O anfitrião cria a reserva no painel.
 2. Depois de recolher os dados e a assinatura, abre o formulário da reserva e transcreve os dados dos hóspedes.
-3. Revê a informação e escolhe **Enviar para o SIBA**. A aplicação guarda os dados, gera o boletim em XML e submete-o por SOAP.
-4. O anfitrião acompanha o resultado no painel e pode corrigir os dados se o SIBA devolver um erro.
+3. Revê a informação e escolhe **Comunicar entrada ao SIBA**. A aplicação guarda os dados, gera o boletim em XML, sem data de saída, e submete-o por SOAP. A partir daqui, os dados dos hóspedes e o check-in ficam bloqueados.
+4. Quando os hóspedes saem, escolhe **Comunicar saída** no painel e confirma a data real. Segue um segundo boletim com os mesmos dados e a data de saída.
+5. O anfitrião acompanha o resultado no painel. Se o SIBA devolver um erro, a reserva mantém o estado e o envio pode ser repetido. Se o resultado for incerto, confirma-o primeiro no portal do SIBA.
+
+Cada reserva tem um de três estados: `Pending`, `Checked-in` e `Checked-out`. O estado só avança quando o SIBA confirma o envio ou quando o anfitrião confirma manualmente um resultado incerto.
 
 A versão atual destina-se a demonstração local. Os pedidos de leitura e gravação dos formulários exigem agora sessão e validam a titularidade da reserva. Os dados dos hóspedes, incluindo rascunhos incompletos, são guardados cifrados na base de dados, não no armazenamento do navegador, nem incluídos nos registos da aplicação; o XML do envio também não é escrito em disco. A validação completa continua a ser exigida antes do envio ao SIBA. As tentativas de envio são associadas à reserva e um resultado incerto bloqueia o reenvio automático até à confirmação manual do estado no portal do SIBA. Antes de disponibilizar a aplicação online, continua a ser necessário validar o fluxo de ponta a ponta no ambiente de testes do SIBA e rever/eliminar dados em texto simples de execuções anteriores.
 
@@ -81,6 +84,14 @@ python -m uvicorn app.main:app --reload
 Abre [http://localhost:8000](http://localhost:8000), entra com a conta local e cria uma reserva com dados fictícios. Usa `localhost` para que o navegador aceite o cookie de sessão configurado com o atributo `Secure`. O endpoint `/health` devolve o estado da aplicação.
 
 Para testar o envio, preenche no perfil os dados do alojamento e as credenciais do ambiente de testes do SIBA. A aplicação corre na máquina local, mas a submissão comunica com um serviço externo.
+
+## Testes
+
+```bash
+python -m unittest discover -s tests -t .
+```
+
+Os testes usam uma base de dados temporária e simulam o SIBA. Nunca contactam o serviço.
 
 ## Tecnologia
 

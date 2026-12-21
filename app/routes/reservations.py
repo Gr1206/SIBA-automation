@@ -3,8 +3,16 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.core.status import ReservationStatus
 from app.models.reservations import Reservation
+from app.models.submissionsSiba import Submission
 from app.schemas.reservations import ReservationCreate, ReservationResponse, ReservationUpdate
+from app.utils.helpers import (
+    UNRESOLVED_SUBMISSION,
+    add_submission_info,
+    get_last_submission,
+    is_locked,
+)
 from app.utils.sec import current_user
 
 router = APIRouter(prefix="/api/reservations", tags=["Reservations"])
@@ -18,9 +26,10 @@ def get_reservations(
     user_id: int = Depends(current_user),
     db: Session = Depends(get_db)):
     
-    return (
+    reservations = (
         db.query(Reservation).filter(Reservation.user_id == int(user_id)).all()
     )
+    return add_submission_info(db, user_id, reservations)
 
 @router.patch(
     "/{reservation_id}",
@@ -41,13 +50,30 @@ def update_reservation(reservation_id: str,
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reserva não encontrada")
 
     data = payload.model_dump(exclude_unset=True)
+    submission = get_last_submission(db, reservation)
+    unresolved = submission is not None and submission.status in UNRESOLVED_SUBMISSION
+    blocked = set()
+    if is_locked(reservation, submission):
+        blocked |= {"check_in", "guest_count"}
+    if unresolved or reservation.status == ReservationStatus.CHECKED_OUT:
+        blocked.add("check_out")  # é a data que seguiu, ou pode ter seguido, para o SIBA
+    if any(key in blocked and value != getattr(reservation, key) for key, value in data.items()):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "O último envio ainda não tem resultado confirmado. Resolva-o antes de alterar a reserva."
+                if unresolved
+                else "Estes dados já foram comunicados ao SIBA e não podem ser alterados."
+            ),
+        )
+
     for key, value in data.items():
         setattr(reservation, key, value)
 
     db.commit()
     db.refresh(reservation)
-    
-    return reservation
+
+    return add_submission_info(db, user_id, [reservation])[0]
 
 @router.delete(
     "/{reservation_id}",
@@ -61,6 +87,22 @@ def delete_reservation(reservation_id: int,
     if not reservation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reserva não encontrada")
 
+    submission = get_last_submission(db, reservation)
+    if submission and submission.status in UNRESOLVED_SUBMISSION:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="O último envio ainda não tem resultado confirmado. Resolva-o antes de eliminar a reserva.",
+        )
+    if reservation.status == ReservationStatus.CHECKED_IN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A saída desta reserva ainda não foi comunicada ao SIBA. Não é possível eliminá-la.",
+        )
+
+    # O SQLite pode reutilizar o id: sem isto, uma reserva nova herdava estes envios.
+    db.query(Submission).filter(Submission.reservation_id == reservation.id).update(
+        {Submission.reservation_id: None}
+    )
     db.delete(reservation)
     db.commit()
     return None
@@ -81,7 +123,7 @@ def create_reservation(
         guest_count=payload.guest_count,
         check_in=payload.check_in,
         check_out=payload.check_out,
-        status=payload.status,
+        status=ReservationStatus.PENDING.value,
         user_id=int(user_id) 
     )
 

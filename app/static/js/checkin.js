@@ -1,11 +1,12 @@
-import { postJSON } from "./helpers/utils.js";
+import { postJSON } from "./helpers/utils.js?v=2";
 document.addEventListener("DOMContentLoaded", () => {
     let hospedes = [criarHospede()];
     let indiceAtual = 0;
     let gravacaoPendente = Promise.resolve();
     let ultimaListaGuardada;
     let temporizadorGravacao;
-    let houveEdicao = false;
+    let carregado = false;
+    let bloqueado = false;
 
     function criarHospede() {
         return {
@@ -66,6 +67,7 @@ document.addEventListener("DOMContentLoaded", () => {
         };
     }
 
+    const conteudo = document.getElementById("checkin-conteudo");
     const tabsContainer = document.getElementById("tabs-container");
     const btnSave = document.getElementById("btn-refresh");
     const saveStatus = document.getElementById("checkin-save-status");
@@ -92,12 +94,44 @@ document.addEventListener("DOMContentLoaded", () => {
     const sibaReconcileAccepted = document.getElementById("siba-reconcile-accepted");
     const sibaReconcileNotReceived = document.getElementById("siba-reconcile-not-received");
 
+    const avisoBloqueio = document.getElementById("aviso-bloqueio");
+
+    // O servidor também recusa estas alterações; aqui evita-se só escrever em vão.
+    function definirBloqueio(ativo, entradaComunicada = false) {
+        bloqueado = ativo;
+        for (const elemento of [
+            inputNome, inputNascimento, inputNacionalidade, inputPaisResidencia,
+            inputCidadeResidencia, inputTipoDocumento, inputDoc, inputPaisEmissao,
+            btnAdd, btnRemove, btnSave
+        ]) {
+            elemento.disabled = ativo;
+        }
+        for (const botao of [btnAdd, btnRemove, btnSave]) {
+            botao.classList.toggle("opacity-50", ativo);
+            botao.classList.toggle("cursor-not-allowed", ativo);
+        }
+        btnSendSiba.classList.toggle("hidden", entradaComunicada);
+        btnSave.classList.toggle("hidden", entradaComunicada);
+        avisoBloqueio.textContent = !ativo
+            ? ""
+            : entradaComunicada
+                ? "A entrada já foi comunicada ao SIBA. Os dados só podem ser consultados."
+                : "O último envio não tem resultado confirmado. Escolha «Comunicar entrada ao SIBA» para o resolver; não será feito um novo envio sem a sua confirmação.";
+    }
+
     preencherSelect(inputNacionalidade, window.SIBA_NATIONALITIES, "Selecione uma nacionalidade");
     preencherSelect(inputPaisResidencia, window.SIBA_COUNTRIES, "Selecione um país");
     preencherSelect(inputPaisEmissao, window.SIBA_COUNTRIES, "Selecione um país");
 
     function submitForm() {
+        // Gravar antes de carregar substituiria os hóspedes já guardados.
+        if (!carregado) {
+            return Promise.reject(new Error("Os dados ainda não foram carregados."));
+        }
         const token = obterTokenReserva();
+        if (bloqueado) {
+            return Promise.resolve(token);
+        }
         const lista = JSON.stringify(hospedes);
         const gravacao = gravacaoPendente.then(async () => {
             if (lista !== ultimaListaGuardada) {
@@ -144,7 +178,6 @@ document.addEventListener("DOMContentLoaded", () => {
     function registarEdicao() {
         saveStatus.textContent = "";
         salvarAtual();
-        houveEdicao = true;
         clearTimeout(temporizadorGravacao);
         temporizadorGravacao = setTimeout(guardarAlteracoes, 700);
     }
@@ -214,7 +247,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }`;
             tab.addEventListener("click", () => {
                 salvarAtual();
-                houveEdicao = true;
                 guardarAlteracoes();
                 indiceAtual = idx;
                 renderizar();
@@ -230,7 +262,6 @@ document.addEventListener("DOMContentLoaded", () => {
             if (indiceAtual >= hospedes.length) {
                 indiceAtual = hospedes.length - 1;
             }
-            houveEdicao = true;
             guardarAlteracoes();
             renderizar();
         }
@@ -240,7 +271,6 @@ document.addEventListener("DOMContentLoaded", () => {
         salvarAtual();
         guardarAlteracoes();
         hospedes.push(criarHospede());
-        houveEdicao = true;
         indiceAtual = hospedes.length - 1;
         renderizar();
     });
@@ -248,7 +278,6 @@ document.addEventListener("DOMContentLoaded", () => {
     btnAnterior.addEventListener("click", () => {
         if (indiceAtual > 0) {
             salvarAtual();
-            houveEdicao = true;
             guardarAlteracoes();
             indiceAtual--;
             renderizar();
@@ -258,7 +287,6 @@ document.addEventListener("DOMContentLoaded", () => {
     btnSeguinte.addEventListener("click", () => {
         if (indiceAtual < hospedes.length - 1) {
             salvarAtual();
-            houveEdicao = true;
             guardarAlteracoes();
             indiceAtual++;
             renderizar();
@@ -306,6 +334,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function mostrarResultadoEnvio(resultado) {
+        definirBloqueio(resultado.success, resultado.success);
         if (!resultado.success) {
             atualizarEstadoSiba({
                 title: "Envio concluído com erro",
@@ -321,7 +350,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         atualizarEstadoSiba({
             title: "Envio concluído",
-            message: "Os dados foram enviados com sucesso para o SIBA.",
+            message: "A entrada foi comunicada ao SIBA. Quando os hóspedes saírem, comunique a saída no painel.",
             concluido: true,
             sucesso: true
         });
@@ -342,6 +371,7 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             await postJSON(`/forms/resolve/${encodeURIComponent(token)}`, { decision });
             if (decision === "accepted") {
+                definirBloqueio(true, true);
                 atualizarEstadoSiba({
                     title: "Envio confirmado",
                     message: "Assinalado como recebido no SIBA. Não foi feito um novo envio.",
@@ -351,15 +381,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
+            definirBloqueio(false);
             atualizarEstadoSiba({
                 title: "A aguardar o SIBA",
                 message: "A tentar novamente com um novo número de ficheiro."
             });
-            const response = await postJSON(`/forms/get-xml/${encodeURIComponent(token)}`);
+            const response = await postJSON(`/forms/get-xml/${encodeURIComponent(token)}`, { kind: "entrada" });
             mostrarResultadoEnvio(await response.json());
         } catch (error) {
             console.error("Erro ao reconciliar o envio para o SIBA:", error);
             const resultadoIncerto = error.message && error.message.includes("(502)");
+            if (resultadoIncerto) {
+                definirBloqueio(true);
+            }
             atualizarEstadoSiba({
                 title: "Não foi possível reconciliar o envio",
                 message: "Confirme o estado no portal do SIBA antes de voltar a tentar.",
@@ -397,13 +431,12 @@ document.addEventListener("DOMContentLoaded", () => {
         btnSendSiba.addEventListener("click", async () => {
             if (
                 document.body.dataset.sibaEnvironment === "prod" &&
-                !window.confirm("Vai enviar estes dados para o SIBA de PRODUÇÃO. Confirmar?")
+                !window.confirm("Vai comunicar a entrada ao SIBA de PRODUÇÃO. Confirmar?")
             ) {
                 return;
             }
             clearTimeout(temporizadorGravacao);
             salvarAtual();
-            houveEdicao = true;
             if (!validarHospedes()) {
                 return;
             }
@@ -413,11 +446,14 @@ document.addEventListener("DOMContentLoaded", () => {
             btnSendSiba.classList.add("opacity-50", "cursor-not-allowed");
             try {
                 const token = await submitForm();
-                const response = await postJSON("/forms/get-xml/" + encodeURIComponent(token));
+                const response = await postJSON("/forms/get-xml/" + encodeURIComponent(token), { kind: "entrada" });
                 mostrarResultadoEnvio(await response.json());
             } catch (error) {
                 console.error("Erro ao enviar os dados para o SIBA:", error);
                 const resultadoIncerto = error.message && error.message.includes("(502)");
+                if (resultadoIncerto) {
+                    definirBloqueio(true);
+                }
                 atualizarEstadoSiba({
                     title: "Envio concluído com erro",
                     message: "Não foi possível concluir o envio para o SIBA.",
@@ -440,16 +476,22 @@ document.addEventListener("DOMContentLoaded", () => {
     sibaReconcileNotReceived.addEventListener("click", () => reconciliarEnvio("not_received"));
 
     renderizar();
+    definirBloqueio(
+        document.body.dataset.bloqueado === "true",
+        document.body.dataset.entradaComunicada === "true"
+    );
 
     carregarHospedes()
         .then((hospedesCarregados) => {
-            if (!houveEdicao) {
-                hospedes = hospedesCarregados;
-                ultimaListaGuardada = JSON.stringify(hospedes);
-                renderizar();
-            }
+            hospedes = hospedesCarregados;
+            ultimaListaGuardada = JSON.stringify(hospedes);
+            renderizar();
+            carregado = true;
+            conteudo.inert = false;
+            conteudo.classList.remove("opacity-50");
         })
         .catch((error) => {
             console.error("Erro ao carregar os dados guardados:", error);
+            saveStatus.textContent = "Não foi possível carregar os dados. Recarregue a página antes de editar.";
         });
 });

@@ -7,7 +7,6 @@ class ReservationCreate(BaseModel):
     guest_count: int = Field(default=1, alias="guestCount")
     check_in: Optional[date] = Field(default=None, alias="checkIn")
     check_out: Optional[date] = Field(default=None, alias="checkOut")
-    status: str = "Pending"
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
@@ -21,6 +20,10 @@ class ReservationResponse(BaseModel):
     check_in: Optional[date] = None
     check_out: Optional[date] = None
     status: str
+    # Calculados na consulta (ver add_submission_info); não são colunas da reserva.
+    last_submission_status: Optional[str] = None
+    last_submission_code: Optional[str] = None
+    checkout_due: bool = False
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -36,7 +39,6 @@ class ReservationUpdate(BaseModel):
     guest_count: Optional[int] = Field(default=None, alias="guestCount")
     check_in: Optional[date] = Field(default=None, alias="checkIn")
     check_out: Optional[date] = Field(default=None, alias="checkOut")
-    status: Optional[str] = None
 
     # isto faz: basicamente permite que o modelo aceite campos opcionais, e se algum campo não for fornecido, ele não será incluído no dicionário de saída. 
     # Isso é útil para atualizações parciais, onde você pode querer atualizar apenas alguns campos de um registro existente sem precisar fornecer todos os 

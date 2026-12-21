@@ -139,7 +139,9 @@ const SIBA_NATIONALITY_NAMES = {
     ZWE: "Zimbabwean"
 };
 
-window.SIBA_NATIONALITIES = window.SIBA_COUNTRIES.map(({ code, name }) => ({
+// Os hóspedes portugueses não são comunicados ao SIBA. Portugal continua em
+// SIBA_COUNTRIES porque é válido como país de residência e país emissor.
+window.SIBA_NATIONALITIES = window.SIBA_COUNTRIES.filter(({ code }) => code !== "PRT").map(({ code, name }) => ({
     code,
     name: SIBA_NATIONALITY_NAMES[code] || name
 }));

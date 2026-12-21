@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
-from requests import Session
+from sqlalchemy.orm import Session
 from app.core.config import settings
+from app.core.status import ReservationStatus
 from app.core.templates import templates
 from app.db.session import get_db
 from app.models.reservations import Reservation
+from app.utils.helpers import get_last_submission, is_locked
 from app.utils.sec import current_user
 
 router = APIRouter(prefix="/checkin", tags=["Check-in"])
@@ -29,6 +31,8 @@ async def edit_checkin(request: Request, token: str,
             "reserva_id": reservation.id,
             "host_allowed": reservation,
             "edit_mode": True,
+            "entrada_comunicada": reservation.status != ReservationStatus.PENDING,
+            "bloqueado": is_locked(reservation, get_last_submission(db, reservation)),
             "siba_env": settings.SIBA_ENV,
         }
     )

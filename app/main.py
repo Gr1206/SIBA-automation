@@ -11,6 +11,7 @@ from app.db.session import (
     Base,
     ensure_user_profile_columns,
     ensure_submission_tracking_columns,
+    ensure_reservation_statuses,
     SessionLocal,
 )
 from app.exceptions.expiredSession import SessionExpiredException
@@ -19,6 +20,7 @@ from app.models.reservations import Reservation
 Base.metadata.create_all(bind=engine) 
 ensure_user_profile_columns()
 ensure_submission_tracking_columns()
+ensure_reservation_statuses()
 app = FastAPI(title=settings.PROJECT_NAME, version=settings.PROJECT_VERSION)
 BASE_DIR = Path(__file__).resolve().parent #base do proj
 

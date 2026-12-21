@@ -1,16 +1,18 @@
 from sqlalchemy.orm import Session
 
 from app.models.login import User
-from app.models.reservations import Reservation
-from app.utils.helpers import count_pendingReservations, count_errorReservations
+from app.utils.helpers import (
+    count_dueCheckouts,
+    count_errorReservations,
+    count_pendingReservations,
+)
 
 def get_user_notifications(user: User, db: Session) -> list[dict]:
     alerts = []
 
     pending = count_pendingReservations(db, user.id)
     error = count_errorReservations(db, user.id)
-    print("pending", pending)
-    print("error", error)
+    due_checkouts = count_dueCheckouts(db, user.id)
 
     if not user.nif:
         alerts.append({
@@ -32,6 +34,11 @@ def get_user_notifications(user: User, db: Session) -> list[dict]:
             or not user.postal_zone or not user.telephone or not user.contact_name:
         alerts.append({
             "code": "MISSING_PROPERTY_INFO"
+        })
+
+    if due_checkouts > 0:
+        alerts.append({
+            "code": "CHECKOUT_DUE",
         })
 
     if pending > 0:

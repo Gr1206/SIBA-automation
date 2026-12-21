@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.exc import IntegrityError
@@ -10,7 +10,7 @@ from app.models.login import User
 from app.models.reservations import Reservation
 from app.models.submissionsSiba import Submission
 from app.schemas.forms import FormCreateRequest, FormsGetResponse
-from app.schemas.submissionsSiba import SubmissionResolutionRequest
+from app.schemas.submissionsSiba import SubmissionRequest, SubmissionResolutionRequest
 from app.utils.sec import current_user, decrypt_sibaKey, encrypt_data, decrypt_data
 from app.services.xml_builder import (
     SibaValidationError,
@@ -18,8 +18,13 @@ from app.services.xml_builder import (
     getPropertyData,
 )
 from app.services.siba_comm import SibaSendError, enviar_boletins
-from app.utils.helpers import get_next_file_number
+from app.utils.helpers import (
+    UNRESOLVED_SUBMISSION,
+    get_last_submission,
+    get_next_file_number,
+)
 from app.core.config import settings
+from app.core.status import ReservationStatus, change_status
 
 router = APIRouter(prefix="/forms", tags=["Forms"])
 
@@ -34,6 +39,11 @@ GUEST_FIELDS = (
     "country_of_issue",
 )
 EMPTY_DRAFT_FULL_NAME = "\x00"
+STATUS_CONFLICT = {
+    ReservationStatus.PENDING: "A entrada ainda não foi comunicada ao SIBA. Comunique-a antes da saída.",
+    ReservationStatus.CHECKED_IN: "A entrada desta reserva já foi comunicada ao SIBA.",
+    ReservationStatus.CHECKED_OUT: "A entrada e a saída desta reserva já foram comunicadas ao SIBA.",
+}
 
 
 @router.post(
@@ -78,14 +88,16 @@ def store_forms(
             "count": len(existing_guests),
         }
 
-    submission = db.query(Submission).filter(
-        Submission.user_id == user_id,
-        Submission.reservation_id == reservation.id,
-    ).order_by(Submission.id.desc()).first()
-    if submission and submission.status in {"Sending", "Unknown"}:
+    submission = get_last_submission(db, reservation)
+    if submission and submission.status in UNRESOLVED_SUBMISSION:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="O envio tem resultado incerto. Confirme o estado no SIBA antes de alterar os dados.",
+        )
+    if reservation.status != ReservationStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A entrada já foi comunicada ao SIBA. Os dados dos hóspedes não podem ser alterados.",
         )
 
     for existing_form in existing_forms:
@@ -103,15 +115,7 @@ def store_forms(
         )
         db.add(new_form)
 
-    complete = all(
-        all(guest.get(field) for field in GUEST_FIELDS)
-        for guest in incoming_guests
-    )
-    reservation.status = "Completed" if complete else "Pending"
     reservation.guest_count = len(incoming_guests)
-    if submission and submission.status == "Sent":
-        submission.status = "Superseded"
-
     db.commit()
 
     return {"message": "Formulários armazenados com sucesso", "count": len(incoming_guests)}
@@ -161,6 +165,7 @@ def get_forms(
 )
 def get_forms_xml(
     reservation_token: str,
+    payload: SubmissionRequest,
     user_id: int = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -181,18 +186,20 @@ def get_forms_xml(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Propriedade não encontrada")
 
     prop_data = getPropertyData(db, user_id=reservation.user_id)
-    submission = db.query(Submission).filter(
-        Submission.user_id == user_id,
-        Submission.reservation_id == reservation.id,
-    ).order_by(Submission.id.desc()).first()
 
-    if submission and submission.status == "Sent":
-        return {
-            "success": True,
-            "status": reservation.status,
-            "code": submission.response_code or "0",
-            "description": "",
-        }
+    # O pedido diz o que quer comunicar: um duplo clique na entrada chega aqui
+    # já com a reserva em Checked-in e nunca pode seguir como saída.
+    is_check_out = payload.kind == "saida"
+    expected = ReservationStatus.CHECKED_IN if is_check_out else ReservationStatus.PENDING
+    if reservation.status != expected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=STATUS_CONFLICT.get(
+                reservation.status, "O estado da reserva não permite este envio."
+            ),
+        )
+
+    submission = get_last_submission(db, reservation)
 
     if submission and submission.status == "Sending":
         is_stale = (
@@ -219,13 +226,42 @@ def get_forms_xml(
             detail="O resultado do último envio é incerto. Confirme no portal do SIBA antes de decidir se deve reenviar.",
         )
 
-    if submission and submission.status not in {"Error", "Superseded"}:
+    if submission and submission.status not in {"Error", "Sent", "Superseded"}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Já existe uma tentativa de envio sem resultado confirmado. Confirme o estado no SIBA antes de repetir.",
         )
 
-    for form in forms:
+    # O SIBA não permite registar hóspedes que ainda não entraram no alojamento.
+    if reservation.check_in is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Defina a data de check-in da reserva antes de enviar para o SIBA.",
+        )
+    if reservation.check_in > date.today():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Só é possível enviar para o SIBA a partir do dia do check-in ({reservation.check_in:%d/%m/%Y}).",
+        )
+
+    if is_check_out:
+        if payload.check_out < reservation.check_in:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"A data de saída não pode ser anterior ao check-in ({reservation.check_in:%d/%m/%Y}).",
+            )
+        if payload.check_out > date.today():
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A data de saída não pode ser futura.",
+            )
+
+    for index, form in enumerate(forms, start=1):
+        if not is_check_out and decrypt_data(form.nationality) == "PRT":
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"O Hóspede {index} tem nacionalidade portuguesa e não deve ser comunicado ao SIBA. Remova-o antes de enviar.",
+            )
         for field in GUEST_FIELDS:
             value = decrypt_data(getattr(form, field))
             if (
@@ -238,16 +274,19 @@ def get_forms_xml(
                     detail="Preencha todos os dados dos hóspedes antes de enviar para o SIBA.",
                 )
 
+    if is_check_out:
+        reservation.check_out = payload.check_out
+
     file_number = get_next_file_number(db, user_id)
     try:
         xml_data = generate_siba_xml_for_reservation(
             db,
             reservation.id,
             file_number=file_number,
+            include_check_out=is_check_out,
         )
     except SibaValidationError as exc:
-        reservation.status = "Error"
-        db.commit()
+        db.rollback()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
@@ -261,9 +300,18 @@ def get_forms_xml(
     )
     db.add(submission)
 
-    reservation.status = "Sending"
-
     try:
+        db.flush()
+        # Outro pedido pode ter terminado depois da primeira leitura do estado.
+        current_status = (
+            db.query(Reservation.status).filter(Reservation.id == reservation.id).scalar()
+        )
+        if current_status != expected:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="O estado da reserva mudou entretanto. Atualize a página.",
+            )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -283,7 +331,6 @@ def get_forms_xml(
     except SibaSendError as exc:
         submission.status = "Unknown"
         submission.response_code = "UNKNOWN"
-        reservation.status = "Error"
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -292,7 +339,6 @@ def get_forms_xml(
     except ValueError as exc:
         submission.status = "Error"
         submission.response_code = "VALIDATION_ERROR"
-        reservation.status = "Error"
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -302,11 +348,13 @@ def get_forms_xml(
     if resp.success:
         submission.status = "Sent"
         submission.response_code = resp.code
-        reservation.status = "Sent"
+        change_status(
+            reservation,
+            ReservationStatus.CHECKED_OUT if is_check_out else ReservationStatus.CHECKED_IN,
+        )
     else:
         submission.status = "Error"
         submission.response_code = resp.code
-        reservation.status = "Error"
     db.commit()
 
     return {
@@ -335,10 +383,7 @@ def resolve_uncertain_submission(
     if not reservation:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reserva não encontrada")
 
-    submission = db.query(Submission).filter(
-        Submission.user_id == user_id,
-        Submission.reservation_id == reservation.id,
-    ).order_by(Submission.id.desc()).first()
+    submission = get_last_submission(db, reservation)
     if not submission or submission.status != "Unknown":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -348,11 +393,16 @@ def resolve_uncertain_submission(
     if payload.decision == "accepted":
         submission.status = "Sent"
         submission.response_code = "MANUALLY_CONFIRMED"
-        reservation.status = "Sent"
+        # O estado atual diz que comunicação ficou incerta: a entrada ou a saída.
+        change_status(
+            reservation,
+            ReservationStatus.CHECKED_IN
+            if reservation.status == ReservationStatus.PENDING
+            else ReservationStatus.CHECKED_OUT,
+        )
     else:
         submission.status = "Error"
         submission.response_code = "MANUALLY_CONFIRMED_NOT_RECEIVED"
-        reservation.status = "Error"
 
     db.commit()
     return {"status": reservation.status, "decision": payload.decision}

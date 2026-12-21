@@ -1,11 +1,69 @@
-import { NOTIFICATION_TEMPLATES, SEVERITY_STYLES } from './notificationsConfig.js?v=3';
+import { NOTIFICATION_TEMPLATES, SEVERITY_STYLES } from './notificationsConfig.js?v=4';
+import { lerDetalheErro, postJSON } from './helpers/utils.js?v=2';
+
+const STATUS_BADGES = {
+    "Pending": {
+        label: "Pendente",
+        style: "background-color: #fef3c7; color: #92400e; border-color: #fde68a;"
+    },
+    "Checked-in": {
+        label: "Entrada comunicada",
+        style: "background-color: #dbeafe; color: #1d4ed8; border-color: #bfdbfe;"
+    },
+    "Checked-out": {
+        label: "Saída comunicada",
+        style: "background-color: #dcfce7; color: #15803d; border-color: #bbf7d0;"
+    }
+};
+
+// O resultado do envio vem da Submission e é independente do estado da reserva.
+function hasSubmissionProblem(reservation) {
+    return ["Error", "Unknown"].includes(reservation.last_submission_status);
+}
+
+function hasUnresolvedSubmission(reservation) {
+    return ["Sending", "Unknown"].includes(reservation.last_submission_status);
+}
+
+function renderSubmissionNotice(reservation) {
+    const movement = reservation.status === "Pending" ? "da entrada" : "da saída";
+    const code = reservation.last_submission_code;
+    const notices = {
+        Sending: `<p class="mt-1 text-[11px] text-blue-700">Envio ${movement} em curso</p>`,
+        Unknown: `<p class="mt-1 text-[11px] font-semibold text-amber-800">Resultado ${movement} incerto</p>`,
+        Error: code === "MANUALLY_CONFIRMED_NOT_RECEIVED"
+            ? `<p class="mt-1 text-[11px] font-semibold text-red-700">O SIBA não recebeu o envio ${movement}</p>`
+            : `<p class="mt-1 text-[11px] font-semibold text-red-700">Falhou o envio ${movement}${
+                code && code !== "VALIDATION_ERROR" ? ` (código ${code})` : ""
+            }</p>`
+    };
+    const due = reservation.checkout_due
+        ? '<p class="mt-1 text-[11px] font-semibold text-red-700">Saída por comunicar</p>'
+        : "";
+    return due + (notices[reservation.last_submission_status] || "");
+}
+
+function renderSubmissionAction(reservation) {
+    if (reservation.last_submission_status === "Unknown") {
+        return `<button type="button" data-id="${reservation.id}" class="resolve-btn font-medium text-amber-700 hover:text-amber-900">Resolver envio</button>`;
+    }
+    if (reservation.status === "Checked-in") {
+        return `<button type="button" data-id="${reservation.id}" class="checkout-btn font-medium text-blue-600 hover:text-blue-800">Comunicar saída</button>`;
+    }
+    return "";
+}
+
+function localIsoDate(date = new Date()) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
 
 document.addEventListener("DOMContentLoaded", () => {
     const btn = document.getElementById("newReservation");
     const t = document.getElementById("reservationsTable");
     const totalReserv = document.getElementById("totalReserv");
     const totalPend = document.getElementById("totalPend");
-    const totalEnv = document.getElementById("totalEnv");
+    const totalCheckedIn = document.getElementById("totalCheckedIn");
+    const totalCheckedOut = document.getElementById("totalCheckedOut");
     const totalErr = document.getElementById("totalErr");
     const modal = document.getElementById("deleteConfirmModal");
     const cancelBtn = document.getElementById("cancelDeleteBtn");
@@ -25,7 +83,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const drawerCount = document.getElementById("notDrawerCount");
     const drawer = document.getElementById("notificationDrawer");
 
+    const textFilter = document.getElementById("reservationFilter");
+    const statusFilter = document.getElementById("statusFilter");
+    const checkoutModal = document.getElementById("checkoutModal");
+    const checkoutForm = document.getElementById("checkoutForm");
+    const checkoutDate = document.getElementById("checkoutDate");
+    const checkoutError = document.getElementById("checkoutError");
+    const checkoutReservationLabel = document.getElementById("checkoutReservation");
+    const cancelCheckoutBtn = document.getElementById("cancelCheckoutBtn");
+    const confirmCheckoutBtn = document.getElementById("confirmCheckoutBtn");
+    const resolveModal = document.getElementById("resolveModal");
+    const resolveText = document.getElementById("resolveText");
+    const resolveError = document.getElementById("resolveError");
+    const resolveAcceptedBtn = document.getElementById("resolveAcceptedBtn");
+    const resolveNotReceivedBtn = document.getElementById("resolveNotReceivedBtn");
+    const cancelResolveBtn = document.getElementById("cancelResolveBtn");
+
     let reservations = [];
+    let checkoutReservation = null;
+    let resolveReservation = null;
+    let isCheckInLocked = false;
     let targetReservation = null;
     let editingReservationId = null;
     let selectedCheckInDate = null;
@@ -175,14 +252,21 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function resetDateSelection() {
-        selectedCheckInDate = null;
+        if (!isCheckInLocked) {
+            selectedCheckInDate = null;
+        }
         selectedCheckOutDate = null;
         updateDateSummary();
         renderDatePicker();
     }
 
     function openReservationDatePicker(reservation) {
+        // Depois de comunicada a saída, ou com um envio por resolver, as datas ficam fixas.
+        if (reservation.status === "Checked-out" || hasUnresolvedSubmission(reservation)) {
+            return;
+        }
         editingReservationId = reservation.id;
+        isCheckInLocked = reservation.status === "Checked-in";
         selectedCheckInDate = reservation.check_in ? String(reservation.check_in).slice(0, 10) : null;
         selectedCheckOutDate = reservation.check_out ? String(reservation.check_out).slice(0, 10) : null;
 
@@ -301,6 +385,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function handleDatesClick(dataString) {
+        if (isCheckInLocked) {
+            if (dataString >= selectedCheckInDate) {
+                selectedCheckOutDate = dataString;
+            }
+            renderDatePicker();
+            return;
+        }
+
         const clickedDate = new Date(`${dataString}T00:00:00`);
 
         if (!selectedCheckInDate || (selectedCheckInDate && selectedCheckOutDate)) {
@@ -318,26 +410,35 @@ document.addEventListener("DOMContentLoaded", () => {
         renderDatePicker();
     }
 
+    function matchesFilters(reservation) {
+        const query = (textFilter?.value || "").trim().toLowerCase();
+        const status = statusFilter?.value || "";
+        const matchesText = !query
+            || String(reservation.id).includes(query)
+            || String(reservation.guest_name || "").toLowerCase().includes(query);
+        const matchesStatus = !status
+            || (status === "problem" ? hasSubmissionProblem(reservation) : reservation.status === status);
+        return matchesText && matchesStatus;
+    }
+
     function renderReservations() {
         if (totalReserv) {
             totalReserv.textContent = reservations.length;
         }
 
-        const pendingCount = reservations.filter(r =>
-            ["Pending", "Completed", "Sending"].includes(r.status)
-        ).length;
+        const countByStatus = (status) =>
+            reservations.filter((r) => r.status === status).length;
         if (totalPend) {
-            totalPend.textContent = pendingCount;
+            totalPend.textContent = countByStatus("Pending");
         }
-
-        const sentCount = reservations.filter(r => r.status === "Sent").length;
-        if (totalEnv) {
-            totalEnv.textContent = sentCount;
+        if (totalCheckedIn) {
+            totalCheckedIn.textContent = countByStatus("Checked-in");
         }
-
-        const errorCount = reservations.filter(r => r.status === "Error").length;
+        if (totalCheckedOut) {
+            totalCheckedOut.textContent = countByStatus("Checked-out");
+        }
         if (totalErr) {
-            totalErr.textContent = errorCount;
+            totalErr.textContent = reservations.filter(hasSubmissionProblem).length;
         }
 
         if (!t) {
@@ -345,22 +446,26 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         t.innerHTML = "";
-        reservations.forEach((reservation) => {
-            const status = String(reservation.status || "").trim();
-            const normalizedStatus = status.toLowerCase();
-            const isCompleted = (normalizedStatus === "completed" ) || ( normalizedStatus === "pending" );
-            const isSending = normalizedStatus === "sending";
-            const isError = normalizedStatus === "error";
-            const isEditable = isCompleted || normalizedStatus === "sent" || isError;
-            const badgeStyles = {
-                sent :"background-color: #dcfce7; color: #15803d; border-color: #bbf7d0;" ,
-                pending :"background-color: #fef3c7; color: #92400e; border-color: #fde68a;" ,
-                completed :"background-color: #d1fae5; color: #047857; border-color: #bbf7d0;" ,
-                sending :"background-color: #dbeafe; color: #1d4ed8; border-color: #bfdbfe;" ,
-                error :"background-color: #fee2e2; color: #b91c1c; border-color: #fecaca;" 
-            }
-           const statusBadgeStyle = badgeStyles[normalizedStatus] 
-            || "background-color: #f3f4f6; color: #374151; border-color: #e5e7eb;"; 
+        const visibleReservations = reservations.filter(matchesFilters);
+        if (visibleReservations.length === 0) {
+            t.innerHTML = `
+                <tr>
+                    <td colspan="7" class="py-6 px-4 text-center text-slate-500">
+                        ${reservations.length === 0
+                            ? "Ainda não há reservas."
+                            : "Nenhuma reserva corresponde aos filtros."}
+                    </td>
+                </tr>
+            `;
+            return;
+        }
+
+        visibleReservations.forEach((reservation) => {
+            const badge = STATUS_BADGES[reservation.status] || {
+                label: reservation.status,
+                style: "background-color: #f3f4f6; color: #374151; border-color: #e5e7eb;"
+            };
+            const canDelete = reservation.status !== "Checked-in" && !hasUnresolvedSubmission(reservation);
             const row = document.createElement("tr");
             row.className = "hover:bg-slate-50 transition-colors cursor-pointer";
             row.dataset.reservationId = reservation.id;
@@ -376,7 +481,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 <td class="py-3 px-4 text-center font-medium text-slate-800">${reservation.guest_name}</td>
                 <td class="py-3 px-4 text-center">${reservation.guest_count}</td>
                 <td class="py-3 px-4 text-center">${reservation.check_in || "-"}
-                   <button
+                   ${reservation.status === "Checked-out" || hasUnresolvedSubmission(reservation) ? "" : `<button
                         type="button"
                         data-id="${reservation.id}"
                         class="edit-dates-btn inline-flex items-center justify-center p-1 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
@@ -386,35 +491,34 @@ document.addEventListener("DOMContentLoaded", () => {
                         <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
                         </svg>
-                    </button>
+                    </button>`}
                 </td>
                 <td class="py-3 px-4 text-center">${reservation.check_out || "-"}</td>
                 <td class="py-3 px-4 text-center">
                     <span
                         class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
-                        style="${statusBadgeStyle}"
+                        style="${badge.style}"
                     >
-                        ${status}
+                        ${badge.label}
                     </span>
+                    ${renderSubmissionNotice(reservation)}
                 </td>
                 <td class="py-3 px-4 text-center space-x-2">
- 
                     <a
-                        href="${isEditable
-                            ? `/checkin/edit/${reservation.access_token}`
-                            : `/dashboard`}"
-                        class="${isEditable
-                            ? "text-emerald-600 hover:text-emerald-800"
-                            : "text-slate-600 hover:text-blue-600"} font-medium"
-                    >${isSending ? "A enviar" : isEditable ? "Link Forms" : "Enviado"}</a>
+                        href="/checkin/edit/${reservation.access_token}"
+                        class="text-emerald-600 hover:text-emerald-800 font-medium"
+                    >${reservation.status === "Pending" ? "Formulário" : "Ver dados"}</a>
+                    ${renderSubmissionAction(reservation)}
+                    ${canDelete ? `
                     <button
                         type="button"
                         data-id="${reservation.id}"
                         class="delete-btn text-slate-400 hover:text-red-600 transition-colors p-1"
                         title="Eliminar reserva"
+                        aria-label="Eliminar reserva ${reservation.id}"
                     >
                         X
-                    </button>
+                    </button>` : ""}
                 </td>
             `;
 
@@ -463,7 +567,9 @@ document.addEventListener("DOMContentLoaded", () => {
             }
 
             if (!res.ok) {
-                throw new Error("Error deleting reservation");
+                alert(lerDetalheErro(await res.text()));
+                await fetchReservations();
+                return;
             }
 
             reservations = reservations.filter(r => String(r.id) !== String(reservationId));
@@ -477,6 +583,7 @@ document.addEventListener("DOMContentLoaded", () => {
         btn.addEventListener("click", (event) => {
             event.preventDefault();
             editingReservationId = null;
+            isCheckInLocked = false;
             resetDateSelection();
             dateDialog.showModal();
         });
@@ -559,8 +666,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     } : {
                         guest_count: 1,
                         check_in: checkInDate || null,
-                        check_out: checkOutDate || null,
-                        status: "Pending"
+                        check_out: checkOutDate || null
                     })
                 });
 
@@ -569,6 +675,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     document.open();
                     document.write(htmlMidPage);
                     document.close();
+                    return;
+                }
+
+                if (!res.ok) {
+                    alert(lerDetalheErro(await res.text()));
                     return;
                 }
 
@@ -583,6 +694,8 @@ document.addEventListener("DOMContentLoaded", () => {
                     reservations.push(savedReservation);
                 }
                 renderReservations();
+                loadNotifications();
+                isCheckInLocked = false;
                 resetDateSelection();
                 editingReservationId = null;
                 dateDialog.close();
@@ -613,6 +726,110 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    function openCheckoutModal(reservation) {
+        const today = localIsoDate();
+        checkoutReservation = reservation;
+        checkoutReservationLabel.textContent = reservation.id;
+        checkoutDate.min = reservation.check_in || "";
+        checkoutDate.max = today;
+        // O check_out previsto é só uma sugestão; uma data futura não pode ser comunicada.
+        checkoutDate.value = reservation.check_out && reservation.check_out <= today
+            ? reservation.check_out
+            : "";
+        checkoutError.textContent = "";
+        checkoutModal.showModal();
+    }
+
+    function openResolveModal(reservation) {
+        const movement = reservation.status === "Pending" ? "da entrada" : "da saída";
+        resolveReservation = reservation;
+        resolveText.textContent = `Não foi possível confirmar o envio ${movement} da reserva ${reservation.id}. Verifique primeiro no portal do SIBA se foi recebido.`;
+        resolveError.textContent = "";
+        resolveModal.showModal();
+    }
+
+    async function refreshAll() {
+        await Promise.all([fetchReservations(), loadNotifications()]);
+    }
+
+    checkoutForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (
+            document.body.dataset.sibaEnvironment === "prod" &&
+            !window.confirm("Vai comunicar a saída ao SIBA de PRODUÇÃO. Confirmar?")
+        ) {
+            return;
+        }
+
+        const reservation = checkoutReservation;
+        checkoutError.textContent = "";
+        confirmCheckoutBtn.disabled = true;
+        cancelCheckoutBtn.disabled = true;
+        confirmCheckoutBtn.textContent = "A enviar…";
+        try {
+            const response = await postJSON(
+                `/forms/get-xml/${encodeURIComponent(reservation.access_token)}`,
+                { kind: "saida", check_out: checkoutDate.value }
+            );
+            const result = await response.json();
+            if (result.success) {
+                checkoutModal.close();
+            } else {
+                checkoutError.textContent = [
+                    "O SIBA rejeitou a saída.",
+                    result.code ? `Código(s): ${result.code}.` : "",
+                    result.description || ""
+                ].filter(Boolean).join(" ");
+            }
+        } catch (error) {
+            console.error("Erro ao comunicar a saída:", error);
+            if (error.message.includes("(502)")) {
+                checkoutModal.close();
+                openResolveModal(reservation);
+            } else {
+                checkoutError.textContent = error.message;
+            }
+        } finally {
+            confirmCheckoutBtn.disabled = false;
+            cancelCheckoutBtn.disabled = false;
+            confirmCheckoutBtn.textContent = "Comunicar saída";
+            await refreshAll();
+        }
+    });
+
+    async function resolveSubmission(decision) {
+        resolveError.textContent = "";
+        resolveAcceptedBtn.disabled = true;
+        resolveNotReceivedBtn.disabled = true;
+        try {
+            await postJSON(
+                `/forms/resolve/${encodeURIComponent(resolveReservation.access_token)}`,
+                { decision }
+            );
+            resolveModal.close();
+        } catch (error) {
+            console.error("Erro ao resolver o envio:", error);
+            resolveError.textContent = error.message;
+        } finally {
+            resolveAcceptedBtn.disabled = false;
+            resolveNotReceivedBtn.disabled = false;
+            await refreshAll();
+        }
+    }
+
+    // Não deixar o Esc fechar a janela a meio de um envio.
+    checkoutModal.addEventListener("cancel", (event) => {
+        if (confirmCheckoutBtn.disabled) {
+            event.preventDefault();
+        }
+    });
+    cancelCheckoutBtn.addEventListener("click", () => checkoutModal.close());
+    cancelResolveBtn.addEventListener("click", () => resolveModal.close());
+    resolveAcceptedBtn.addEventListener("click", () => resolveSubmission("accepted"));
+    resolveNotReceivedBtn.addEventListener("click", () => resolveSubmission("not_received"));
+    textFilter.addEventListener("input", renderReservations);
+    statusFilter.addEventListener("change", renderReservations);
+
     if (t) {
         t.addEventListener("click", (event) => {
             const editDatesBtn = event.target.closest(".edit-dates-btn");
@@ -622,6 +839,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 );
                 if (reservation) {
                     openReservationDatePicker(reservation);
+                }
+                return;
+            }
+
+            const actionBtn = event.target.closest(".checkout-btn, .resolve-btn");
+            if (actionBtn) {
+                const reservation = reservations.find(
+                    (item) => String(item.id) === String(actionBtn.dataset.id)
+                );
+                if (reservation && actionBtn.classList.contains("checkout-btn")) {
+                    openCheckoutModal(reservation);
+                } else if (reservation) {
+                    openResolveModal(reservation);
                 }
                 return;
             }
@@ -639,7 +869,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderDatePicker();
     window.addEventListener("pageshow", (event) => {
         if (event.persisted) {
-            fetchReservations();
+            refreshAll();
         }
     });
 });

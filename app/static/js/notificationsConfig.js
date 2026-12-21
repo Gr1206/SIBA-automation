@@ -29,17 +29,24 @@ export const NOTIFICATION_TEMPLATES = {
   },
   PENDING_RESERVATIONS: {
     title: "Reservas Pendentes",
-    description: "Existem reservas que ainda não foram enviadas para o SIBA.",
+    description: "Existem reservas cuja entrada ainda não foi comunicada ao SIBA.",
     severity: "warning",
     actionUrl: "/dashboard",
     actionText: "Ver Reservas"
   },
-  ERROR_RESERVATIONS: {
-    title: "Erros nas Reservas",
-    description: "Algumas reservas apresentaram erros durante o envio para o SIBA.",
+  CHECKOUT_DUE: {
+    title: "Saídas por Comunicar",
+    description: "Há reservas cuja data de check-out já chegou ou passou e a saída ainda não foi comunicada ao SIBA.",
     severity: "importante",
     actionUrl: "/dashboard",
-    actionText: "Corrigir Erro De Formulário"
+    actionText: "Comunicar Saída"
+  },
+  ERROR_RESERVATIONS: {
+    title: "Envios por Resolver",
+    description: "O último envio de algumas reservas falhou ou ficou com resultado incerto.",
+    severity: "importante",
+    actionUrl: "/dashboard",
+    actionText: "Ver Reservas"
   },
   // Template de fallback se aparecer um código desconhecido
   DEFAULT: {

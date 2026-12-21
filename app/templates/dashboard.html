@@ -5,10 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Painel de Gestão - SIBA Automation</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script type="module" src="{{ url_for('static', path='js/dashboard.js') }}?v=11"></script>
+    <script type="module" src="{{ url_for('static', path='js/dashboard.js') }}?v=12"></script>
     <link rel="stylesheet" href="/static/css/datepicker.css">
 </head>
-<body class="bg-slate-50 font-sans text-slate-800 min-h-screen">
+<body class="bg-slate-50 font-sans text-slate-800 min-h-screen" data-siba-environment="{{ siba_env }}">
 
     <!-- Barra de Navegação -->
     <header class="bg-white border-b border-slate-200 px-6 py-4 flex items-center justify-between sticky top-0 z-10">
@@ -40,7 +40,7 @@
             </button>
 
             <a href="/profile" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-1 px-3 rounded-lg transition-colors">
-                Profile
+                Perfil
             </a>
         </div>
     </header>
@@ -48,27 +48,31 @@
         <main id="mainContent" class="flex-1 max-w-7xl mx-auto p-6 space-y-6 transition-all duration-300">
         
         <!-- Métricas Rápidas -->
-        <section class="grid grid-cols-1 md:grid-cols-4 gap-4">
+        <section class="grid grid-cols-1 md:grid-cols-5 gap-4">
             <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
                 <p class="text-xs uppercase font-medium text-slate-500">Reservas</p>
                 <p id="totalReserv" class="text-2xl font-bold text-slate-800 mt-1">0</p>
             </div>
             <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p class="text-xs uppercase font-medium text-slate-500">Pendentes de Envio</p>
+                <p class="text-xs uppercase font-medium text-slate-500">Pendentes</p>
                 <p id="totalPend" class="text-2xl font-bold text-amber-600 mt-1">0</p>
             </div>
             <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p class="text-xs uppercase font-medium text-slate-500">Enviados ao SIBA</p>
-                <p id="totalEnv" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+                <p class="text-xs uppercase font-medium text-slate-500">Entrada Comunicada</p>
+                <p id="totalCheckedIn" class="text-2xl font-bold text-blue-600 mt-1">0</p>
             </div>
             <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-                <p class="text-xs uppercase font-medium text-slate-500">Com Erro de Validação</p>
+                <p class="text-xs uppercase font-medium text-slate-500">Saída Comunicada</p>
+                <p id="totalCheckedOut" class="text-2xl font-bold text-emerald-600 mt-1">0</p>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+                <p class="text-xs uppercase font-medium text-slate-500">Envios por Resolver</p>
                 <p id="totalErr" class="text-2xl font-bold text-rose-600 mt-1">0</p>
             </div>
         </section>
         
         <button id="newReservation" type="button" class="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors">
-            + New reservation
+            + Nova reserva
         </button>
 
         <!-- Tabela de Reservas e Boletins -->
@@ -79,7 +83,14 @@
                     <p class="text-xs text-slate-500">Acompanhe as submissões e o estado de cada hóspede.</p>
                 </div>
                 <div class="flex gap-2">
-                    <input type="text" placeholder="Filtrar por reserva ou nome..." class="text-xs border border-slate-300 rounded-lg px-3 py-1.5 w-64 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    <select id="statusFilter" aria-label="Filtrar por estado" class="text-xs border border-slate-300 rounded-lg px-3 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="">Todos os estados</option>
+                        <option value="Pending">Pendente</option>
+                        <option value="Checked-in">Entrada comunicada</option>
+                        <option value="Checked-out">Saída comunicada</option>
+                        <option value="problem">Envio por resolver</option>
+                    </select>
+                    <input id="reservationFilter" type="text" aria-label="Filtrar por reserva ou nome" placeholder="Filtrar por reserva ou nome..." class="text-xs border border-slate-300 rounded-lg px-3 py-1.5 w-64 focus:outline-none focus:ring-2 focus:ring-blue-500">
                 </div>
             </div>
 
@@ -138,6 +149,41 @@
             </button>
             <button id="confirmDeleteBtn" type="button" class="px-4 py-2 text-sm bg-red-600 hover:bg-red-700 text-white rounded">
                 Eliminar
+            </button>
+        </div>
+    </dialog>
+
+    <dialog id="checkoutModal" aria-labelledby="checkoutTitle" class="rounded-lg p-6 shadow-xl backdrop:bg-slate-900/50 max-w-sm w-full">
+        <form id="checkoutForm">
+            <h3 id="checkoutTitle" class="text-lg font-semibold text-slate-800">Comunicar saída</h3>
+            <p class="text-sm text-slate-600 mt-2">Confirme a data em que os hóspedes da reserva <span id="checkoutReservation" class="font-semibold"></span> saíram. É esta a data enviada ao SIBA.</p>
+            <label for="checkoutDate" class="block text-sm font-medium text-slate-700 mt-4 mb-1">Data de saída real</label>
+            <input id="checkoutDate" type="date" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+            <p id="checkoutError" role="alert" class="empty:hidden mt-3 text-sm text-red-700"></p>
+            <div class="mt-6 flex justify-end gap-3">
+                <button id="cancelCheckoutBtn" type="button" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded">
+                    Cancelar
+                </button>
+                <button id="confirmCheckoutBtn" type="submit" class="px-4 py-2 text-sm bg-blue-600 hover:bg-blue-700 text-white rounded disabled:opacity-50">
+                    Comunicar saída
+                </button>
+            </div>
+        </form>
+    </dialog>
+
+    <dialog id="resolveModal" aria-labelledby="resolveTitle" class="rounded-lg p-6 shadow-xl backdrop:bg-slate-900/50 max-w-sm w-full">
+        <h3 id="resolveTitle" class="text-lg font-semibold text-slate-800">Resultado incerto</h3>
+        <p id="resolveText" class="text-sm text-slate-600 mt-2"></p>
+        <p id="resolveError" role="alert" class="empty:hidden mt-3 text-sm text-red-700"></p>
+        <div class="mt-5 space-y-2">
+            <button id="resolveAcceptedBtn" type="button" class="w-full rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                O SIBA recebeu
+            </button>
+            <button id="resolveNotReceivedBtn" type="button" class="w-full rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+                O SIBA não recebeu, permitir novo envio
+            </button>
+            <button id="cancelResolveBtn" type="button" class="w-full px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded">
+                Decidir mais tarde
             </button>
         </div>
     </dialog>

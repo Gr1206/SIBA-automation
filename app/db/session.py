@@ -1,6 +1,11 @@
+import logging
+
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from app.core.config import settings
+from app.core.status import ReservationStatus
+
+logger = logging.getLogger(__name__)
 
 engine = create_engine(
     settings.DATABASE_URL.replace("postgres://", "postgresql://", 1),
@@ -71,6 +76,52 @@ def ensure_submission_tracking_columns():
                 "ON submissions (user_id, file_number)"
             )
         )
+
+
+def ensure_reservation_statuses() -> list[int]:
+    """
+    Converte os estados antigos para Pending / Checked-in / Checked-out.
+    Devolve as reservas migradas para Checked-in que já tinham check_out: a saída
+    pode já ter seguido no primeiro envio e têm de ser revistas à mão.
+    """
+    if not {"reservations", "submissions"} <= set(inspect(engine).get_table_names()):
+        return []
+
+    old_status = (
+        "(status IS NULL OR status NOT IN ('Pending', 'Checked-in', 'Checked-out'))"
+    )
+    was_sent = (
+        "EXISTS (SELECT 1 FROM submissions "
+        "WHERE submissions.reservation_id = reservations.id "
+        "AND submissions.user_id = reservations.user_id "
+        "AND submissions.status IN ('Sent', 'Superseded'))"
+    )
+    with engine.begin() as connection:
+        to_review = list(
+            connection.execute(
+                text(
+                    "SELECT id FROM reservations "
+                    f"WHERE {old_status} AND {was_sent} "
+                    "AND check_out IS NOT NULL ORDER BY id"
+                )
+            ).scalars()
+        )
+        connection.execute(
+            text(f"UPDATE reservations SET status = :new WHERE {old_status} AND {was_sent}"),
+            {"new": ReservationStatus.CHECKED_IN.value},
+        )
+        connection.execute(
+            text(f"UPDATE reservations SET status = :new WHERE {old_status}"),
+            {"new": ReservationStatus.PENDING.value},
+        )
+
+    if to_review:
+        logger.warning(
+            "Reservas migradas para Checked-in que já tinham check-out; "
+            "confirme no SIBA se a saída já seguiu: %s",
+            ", ".join(map(str, to_review)),
+        )
+    return to_review
 
 
 def get_db():

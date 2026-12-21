@@ -148,13 +148,16 @@ def getReservationData(
     }
 
 
-def getFormsData(db: Session, reservation_id: int) -> list[dict]:
+def getFormsData(db: Session, reservation_id: int, *, include_check_out: bool) -> list[dict]:
     reservation = db.query(Reservation).filter(Reservation.id == reservation_id).first()
     if not reservation:
         return []
 
+    if include_check_out and not reservation.check_out:
+        raise SibaValidationError("Falta a data de saída.")
+
     check_in = format_siba_datetime(reservation.check_in)
-    check_out = format_siba_datetime(reservation.check_out) if reservation.check_out else ""
+    check_out = format_siba_datetime(reservation.check_out) if include_check_out else ""
 
     guests = db.query(Form).filter(Form.reservation_id == reservation_id).all()
     forms_data = []
@@ -289,9 +292,12 @@ def generate_siba_xml_for_reservation(
     db: Session,
     reservation_id: int,
     file_number: int | None = None,
+    *,
+    include_check_out: bool,
 ) -> str:
     """
     Gera o XML SIBA para uma reserva específica.
+    include_check_out: False na comunicação da entrada (sem Data_Saida), True na da saída.
     Se file_number for None, pede o próximo sequencial com get_next_file_number.
     Para testes, passa um file_number fixo (ex.: 1) para não consumir o sequencial real.
     """
@@ -304,7 +310,9 @@ def generate_siba_xml_for_reservation(
         reservation_id=reservation_id,
         file_number=file_number,
     )
-    forms_data = getFormsData(db, reservation_id=reservation_id)
+    forms_data = getFormsData(
+        db, reservation_id=reservation_id, include_check_out=include_check_out
+    )
 
     if not res_data:
         raise SibaValidationError("Reserva não encontrada.")
@@ -317,6 +325,7 @@ def generate_siba_xml_for_reservation(
 
     xml_final = generate_sibaXml(prop_data, res_data, forms_data)
     return xml_final
+
 # ---------------------------------------------------------------------------
 # Teste local
 # ---------------------------------------------------------------------------
@@ -332,7 +341,9 @@ if __name__ == "__main__":
         prop_data = getPropertyData(db, user_id=USER_ID_TESTE)
         # file_number fixo para não consumir o sequencial real durante os testes
         res_data = getReservationData(db, reservation_id=RESERVATION_ID_TESTE)
-        forms_data = getFormsData(db, reservation_id=RESERVATION_ID_TESTE)
+        forms_data = getFormsData(
+            db, reservation_id=RESERVATION_ID_TESTE, include_check_out=False
+        )
 
         if not prop_data:
             raise SystemExit("Erro: propriedade não encontrada.")
