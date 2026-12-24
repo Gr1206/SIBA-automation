@@ -12,15 +12,21 @@ from app.db.session import (
     ensure_user_profile_columns,
     ensure_submission_tracking_columns,
     ensure_reservation_statuses,
+    drop_reservation_guest_name,
     SessionLocal,
 )
 from app.exceptions.expiredSession import SessionExpiredException
 from app.models.reservations import Reservation
+from app.services.dataDeletion import deleteOneYearData
 
 Base.metadata.create_all(bind=engine) 
 ensure_user_profile_columns()
 ensure_submission_tracking_columns()
 ensure_reservation_statuses()
+#drop_reservation_guest_name()
+with SessionLocal() as db:
+    deleteOneYearData(db)
+
 app = FastAPI(title=settings.PROJECT_NAME, version=settings.PROJECT_VERSION)
 BASE_DIR = Path(__file__).resolve().parent #base do proj
 
@@ -52,7 +58,7 @@ async def session_expired_handler(request: Request, exc: SessionExpiredException
 async def root(request: Request):
     return templates.TemplateResponse(
         request=request,
-        name="landing.html", 
+        name="login.html", 
         context={"titulo": "Bem-vindo ao SIBA"}
     )
 

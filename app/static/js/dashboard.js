@@ -414,8 +414,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const query = (textFilter?.value || "").trim().toLowerCase();
         const status = statusFilter?.value || "";
         const matchesText = !query
-            || String(reservation.id).includes(query)
-            || String(reservation.guest_name || "").toLowerCase().includes(query);
+            || String(reservation.id).includes(query);
         const matchesStatus = !status
             || (status === "problem" ? hasSubmissionProblem(reservation) : reservation.status === status);
         return matchesText && matchesStatus;
@@ -478,7 +477,6 @@ document.addEventListener("DOMContentLoaded", () => {
             });
             row.innerHTML = `
                 <td class="py-3 px-4 text-center font-mono font-medium text-blue-600">${reservation.id}</td>
-                <td class="py-3 px-4 text-center font-medium text-slate-800">${reservation.guest_name}</td>
                 <td class="py-3 px-4 text-center">${reservation.guest_count}</td>
                 <td class="py-3 px-4 text-center">${reservation.check_in || "-"}
                    ${reservation.status === "Checked-out" || hasUnresolvedSubmission(reservation) ? "" : `<button
@@ -504,10 +502,13 @@ document.addEventListener("DOMContentLoaded", () => {
                     ${renderSubmissionNotice(reservation)}
                 </td>
                 <td class="py-3 px-4 text-center space-x-2">
-                    <a
-                        href="/checkin/edit/${reservation.access_token}"
-                        class="text-emerald-600 hover:text-emerald-800 font-medium"
-                    >${reservation.status === "Pending" ? "Formulário" : "Ver dados"}</a>
+                    ${reservation.guest_count === -1 
+                        ? `<span class="text-slate-500">Dados apagados</span>`
+                        : `<a
+                            href="/checkin/edit/${reservation.access_token}"
+                            class="text-emerald-600 hover:text-emerald-800 font-medium"
+                        >${reservation.status === "Pending" ? "Formulário" : "Ver dados"}</a>`
+                        }
                     ${renderSubmissionAction(reservation)}
                     ${canDelete ? `
                     <button

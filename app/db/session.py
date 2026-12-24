@@ -18,6 +18,12 @@ engine = create_engine(
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+def drop_reservation_guest_name():
+    columns = {c["name"] for c in inspect(engine).get_columns("reservations")}
+    if "guest_name" in columns:
+        with engine.begin() as connection:
+            connection.execute(text("DROP INDEX IF EXISTS ix_reservations_guest_name"))
+            connection.execute(text("ALTER TABLE reservations DROP COLUMN guest_name"))
 
 def ensure_user_profile_columns():
     columns = {"check_in_time", "check_out_time"}

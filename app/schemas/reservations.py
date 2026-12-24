@@ -27,12 +27,6 @@ class ReservationResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    @field_validator("guest_name", mode="before")
-    @classmethod
-    def redact_guest_name(cls, value):
-        if value and str(value).lower().startswith(("pending", "pendente")):
-            return "Pendente"
-        return "Hóspede"
 
 
 class ReservationUpdate(BaseModel):

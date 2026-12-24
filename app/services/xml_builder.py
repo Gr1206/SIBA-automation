@@ -16,6 +16,7 @@ from app.models.reservations import Reservation
 from app.utils.helpers import get_next_file_number
 from app.utils.sec import decrypt_data
 
+
 NAMESPACE = "http://sef.pt/BAws"
 ET.register_namespace("", NAMESPACE)
 
@@ -77,15 +78,15 @@ def normalize_phone(phone: str) -> str:
 _DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d", "%d.%m.%Y")
 
 
-def format_siba_datetime(value, default_time: str = "00:00:00") -> str:
+def format_siba_datetime(value, time: str = "00:00:00") -> str:
     """Converte date/datetime/string para xs:dateTime (AAAA-MM-DDTHH:MM:SS). '' se vazio."""
     if value is None or value == "":
         return ""
 
     if isinstance(value, datetime):
-        return value.strftime(f"%Y-%m-%dT{default_time}")
+        return value.strftime(f"%Y-%m-%dT{time}")
     if isinstance(value, date):
-        return value.strftime(f"%Y-%m-%dT{default_time}")
+        return value.strftime(f"%Y-%m-%dT{time}")
 
     text = str(value).strip()
     # Ignora a parte da hora, se existir ("2024-05-01 10:00:00" / "2024-05-01T10:00:00")
@@ -93,7 +94,7 @@ def format_siba_datetime(value, default_time: str = "00:00:00") -> str:
 
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).strftime(f"%Y-%m-%dT{default_time}")
+            return datetime.strptime(text, fmt).strftime(f"%Y-%m-%dT{time}")
         except ValueError:
             continue
     raise SibaValidationError(f"Formato de data não reconhecido: '{value}'")
