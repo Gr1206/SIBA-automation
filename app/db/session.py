@@ -25,6 +25,36 @@ def drop_reservation_guest_name():
             connection.execute(text("DROP INDEX IF EXISTS ix_reservations_guest_name"))
             connection.execute(text("ALTER TABLE reservations DROP COLUMN guest_name"))
 
+def split_guest_full_name():
+    """
+    Passa forms.full_name (cifrado) para first_name e surname.
+    Mantém a regra antiga (apelido = última palavra), para que uma saída por
+    comunicar siga com o mesmo nome da entrada. Pode correr mais do que uma vez.
+    """
+    from app.utils.sec import decrypt_data, encrypt_data
+
+    columns = {c["name"] for c in inspect(engine).get_columns("forms")}
+    with engine.begin() as connection:
+        for column in ("first_name", "surname"):
+            if column not in columns:
+                connection.execute(text(f"ALTER TABLE forms ADD COLUMN {column} VARCHAR"))
+        if "full_name" not in columns:
+            return
+
+        for form_id, full_name in connection.execute(text("SELECT id, full_name FROM forms")).all():
+            # "\x00" marcava os rascunhos sem nome.
+            words = (decrypt_data(full_name) or "").replace("\x00", "").split()
+            connection.execute(
+                text("UPDATE forms SET first_name = :first_name, surname = :surname WHERE id = :id"),
+                {
+                    "id": form_id,
+                    "first_name": encrypt_data(" ".join(words[:-1]) or None),
+                    "surname": encrypt_data(words[-1] if words else None),
+                },
+            )
+        connection.execute(text("ALTER TABLE forms DROP COLUMN full_name"))
+
+
 def ensure_user_profile_columns():
     columns = {"check_in_time", "check_out_time"}
     existing_columns = {

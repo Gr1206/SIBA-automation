@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ titulo|default("Boletim de Alojamento (SIBA)") }}</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <script src="{{ url_for('static', path='js/countries.js') }}?v=2"></script>
-    <script src="{{ url_for('static', path='js/nationalities.js') }}?v=2"></script>
-    <script type="module" src="{{ url_for('static', path='js/checkin.js') }}?v=20"></script>
+    <script src="{{ url_for('static', path='js/countries.js') }}?v=3"></script>
+    <script src="{{ url_for('static', path='js/nationalities.js') }}?v=3"></script>
+    <script type="module" src="{{ url_for('static', path='js/checkin.js') }}?v=22"></script>
 </head>
 <body class="bg-slate-100 min-h-screen p-3 sm:p-4 flex items-start sm:items-center justify-center font-sans" data-siba-environment="{{ siba_env }}" data-bloqueado="{{ 'true' if bloqueado else 'false' }}" data-entrada-comunicada="{{ 'true' if entrada_comunicada else 'false' }}">
 
@@ -31,13 +31,18 @@
 
         <form id="form-checkin" class="space-y-3">
             <div class="grid gap-3 sm:grid-cols-2">
-                <div class="sm:col-span-2">
-                    <label for="campo-nome" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Nome Completo</label>
-                    <input type="text" id="campo-nome" name="full_name" autocomplete="name" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                <div>
+                    <label for="campo-nome" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Nome Próprio</label>
+                    <input type="text" id="campo-nome" name="first_name" autocomplete="off" class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
                 </div>
                 <div>
-                    <label for="campo-nascimento" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Data de Nascimento</label>
-                    <input type="date" id="campo-nascimento" name="birth_date" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                    <label for="campo-apelido" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Apelido(s)</label>
+                    <input type="text" id="campo-apelido" name="surname" autocomplete="off" required class="w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                </div>
+                <p class="sm:col-span-2 text-xs text-slate-500">Copie como está no documento, com todos os apelidos. Se só tiver um nome, escreva-o em Apelido(s).</p>
+                <div>
+                    <p id="label-nascimento" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Data de Nascimento</p>
+                    <div id="campo-nascimento" role="group" aria-labelledby="label-nascimento"></div>
                 </div>
                 <div>
                     <label for="campo-nacionalidade" class="block text-xs font-semibold uppercase text-slate-600 mb-1">Nacionalidade</label>

@@ -29,7 +29,8 @@ from app.core.status import ReservationStatus, change_status
 router = APIRouter(prefix="/forms", tags=["Forms"])
 
 GUEST_FIELDS = (
-    "full_name",
+    "first_name",
+    "surname",
     "birth_date",
     "nationality",
     "country_of_residence",
@@ -38,7 +39,6 @@ GUEST_FIELDS = (
     "id_number",
     "country_of_issue",
 )
-EMPTY_DRAFT_FULL_NAME = "\x00"
 STATUS_CONFLICT = {
     ReservationStatus.PENDING: "A entrada ainda não foi comunicada ao SIBA. Comunique-a antes da saída.",
     ReservationStatus.CHECKED_IN: "A entrada desta reserva já foi comunicada ao SIBA.",
@@ -74,13 +74,9 @@ def store_forms(
     incoming_guests = [guest.model_dump() for guest in payload.guests]
     existing_guests = []
     for form in existing_forms:
-        existing_guest = {}
-        for field in GUEST_FIELDS:
-            value = decrypt_data(getattr(form, field))
-            if field == "full_name" and value == EMPTY_DRAFT_FULL_NAME:
-                value = None
-            existing_guest[field] = value or None
-        existing_guests.append(existing_guest)
+        existing_guests.append({
+            field: decrypt_data(getattr(form, field)) or None for field in GUEST_FIELDS
+        })
 
     if existing_guests == incoming_guests:
         return {
@@ -104,10 +100,7 @@ def store_forms(
         db.delete(existing_form)
     for guest_data in incoming_guests:
         for field in GUEST_FIELDS:
-            value = guest_data[field]
-            if field == "full_name" and value is None:
-                value = EMPTY_DRAFT_FULL_NAME
-            guest_data[field] = encrypt_data(value)
+            guest_data[field] = encrypt_data(guest_data[field])
 
         new_form = Form (
             reservation_id = reservation.id,
@@ -151,8 +144,6 @@ def get_forms(
             field: decrypt_data(getattr(form, field))
             for field in GUEST_FIELDS
         }
-        if decrypted_form["full_name"] == EMPTY_DRAFT_FULL_NAME:
-            decrypted_form["full_name"] = None
         decrypted_forms.append(decrypted_form)
 
     return {"guests": decrypted_forms}
@@ -263,12 +254,10 @@ def get_forms_xml(
                 detail=f"O Hóspede {index} tem nacionalidade portuguesa e não deve ser comunicado ao SIBA. Remova-o antes de enviar.",
             )
         for field in GUEST_FIELDS:
+            if field == "first_name":
+                continue  # opcional: há documentos só com um nome, que vai no apelido
             value = decrypt_data(getattr(form, field))
-            if (
-                not value
-                or not value.strip()
-                or (field == "full_name" and value == EMPTY_DRAFT_FULL_NAME)
-            ):
+            if not value or not value.strip():
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail="Preencha todos os dados dos hóspedes antes de enviar para o SIBA.",

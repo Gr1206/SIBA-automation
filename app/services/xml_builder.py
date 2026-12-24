@@ -48,18 +48,14 @@ def safe_decrypt(value) -> str:
     return "" if result is None else str(result)
 
 
-def split_full_name(full_name: str) -> tuple[str, str]:
-    """
-    Devolve (nome, apelido).
-    Apelido = última palavra; Nome = todas as anteriores.
-    Se só existir uma palavra, é usada como Apelido e o Nome fica vazio (opcional no XSD).
-    """
-    parts = sanitize_text(full_name).split()
-    if not parts:
-        return "", ""
-    if len(parts) == 1:
-        return "", parts[0]
-    return " ".join(parts[:-1]), parts[-1]
+def normalize_document(number: str, guest_index: int) -> str:
+    """O SIBA só aceita 0-9 e A-Z: retira espaços, pontos, hífenes e barras."""
+    document = re.sub(r"[\s.\-/]", "", sanitize_text(number))
+    if not re.fullmatch(r"[0-9A-Z]*", document):
+        raise SibaValidationError(
+            f"Hóspede {guest_index}: o número do documento só pode ter letras de A a Z e algarismos."
+        )
+    return document
 
 
 def normalize_phone(phone: str) -> str:
@@ -94,10 +90,20 @@ def format_siba_datetime(value, time: str = "00:00:00") -> str:
 
     for fmt in _DATE_FORMATS:
         try:
-            return datetime.strptime(text, fmt).strftime(f"%Y-%m-%dT{time}")
+            return f"{datetime.strptime(text, fmt).date().isoformat()}T{time}"
         except ValueError:
             continue
     raise SibaValidationError(f"Formato de data não reconhecido: '{value}'")
+
+
+def format_birth_date(value: str, guest_index: int) -> str:
+    """Como format_siba_datetime, mas a data tem de ser anterior a hoje (regra do SIBA)."""
+    birth_date = format_siba_datetime(value)
+    if birth_date and not "1900-01-01" <= birth_date[:10] < date.today().isoformat():
+        raise SibaValidationError(
+            f"Hóspede {guest_index}: a data de nascimento tem de ser anterior a hoje e posterior a 1900."
+        )
+    return birth_date
 
 
 # ---------------------------------------------------------------------------
@@ -162,17 +168,16 @@ def getFormsData(db: Session, reservation_id: int, *, include_check_out: bool) -
 
     guests = db.query(Form).filter(Form.reservation_id == reservation_id).all()
     forms_data = []
-    for guest in guests:
-        first_name, surname = split_full_name(safe_decrypt(guest.full_name))
+    for index, guest in enumerate(guests, start=1):
         forms_data.append({
-            "name": first_name,
-            "surname": surname,
-            "birth_date": format_siba_datetime(safe_decrypt(guest.birth_date)),
+            "name": sanitize_text(safe_decrypt(guest.first_name)),
+            "surname": sanitize_text(safe_decrypt(guest.surname)),
+            "birth_date": format_birth_date(safe_decrypt(guest.birth_date), index),
             "nationality": sanitize_text(safe_decrypt(guest.nationality)),
             "country_of_residence": sanitize_text(safe_decrypt(guest.country_of_residence)),
             "city_of_residence": sanitize_text(safe_decrypt(guest.city_of_residence)),
             "id_type": sanitize_text(safe_decrypt(guest.id_type)),
-            "id_number": sanitize_text(safe_decrypt(guest.id_number)),
+            "id_number": normalize_document(safe_decrypt(guest.id_number), index),
             "country_of_issue": sanitize_text(safe_decrypt(guest.country_of_issue)),
             "check_in": check_in,
             "check_out": check_out,

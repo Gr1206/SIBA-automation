@@ -1,5 +1,6 @@
 import { NOTIFICATION_TEMPLATES, SEVERITY_STYLES } from './notificationsConfig.js?v=4';
 import { lerDetalheErro, postJSON } from './helpers/utils.js?v=2';
+import { criarCampoData, dataExiste } from "./helpers/campoData.js";
 
 const STATUS_BADGES = {
     "Pending": {
@@ -87,7 +88,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const statusFilter = document.getElementById("statusFilter");
     const checkoutModal = document.getElementById("checkoutModal");
     const checkoutForm = document.getElementById("checkoutForm");
-    const checkoutDate = document.getElementById("checkoutDate");
+    const checkoutDate = criarCampoData(document.getElementById("checkoutDate"));
+    const checkoutDateText = document.getElementById("checkoutDateText");
     const checkoutError = document.getElementById("checkoutError");
     const checkoutReservationLabel = document.getElementById("checkoutReservation");
     const cancelCheckoutBtn = document.getElementById("cancelCheckoutBtn");
@@ -287,7 +289,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const month = monthDate.getMonth();
         const firstDayOfMonth = new Date(year, month, 1);
         const daysInMonth = new Date(year, month + 1, 0).getDate();
-        const startWeekday = firstDayOfMonth.getDay();
+        const startWeekday = (firstDayOfMonth.getDay() + 6) % 7; // a semana começa à segunda
         const prevMonthDays = new Date(year, month, 0).getDate();
         const cells = [];
 
@@ -347,7 +349,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         type="button"
                         class="day ${cell.isCurrentMonth ? "current" : "muted"} ${isSelected ? "selected" : ""} ${isInRange ? "range" : ""} ${isCheckIn ? "check-in" : ""} ${isCheckOut ? "check-out" : ""}"
                         data-date="${isoDate}"
-                        aria-label="Selecionar data ${isoDate}"
+                        aria-label="Selecionar data ${formatDisplayDate(isoDate)}"
                     >
                         ${cell.value}
                     </button>
@@ -373,7 +375,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         type="button"
                         class="day ${cell.isCurrentMonth ? "current" : "muted"} ${isSelected ? "selected" : ""} ${isInRange ? "range" : ""} ${isCheckIn ? "check-in" : ""} ${isCheckOut ? "check-out" : ""}"
                         data-date="${isoDate}"
-                        aria-label="Selecionar data ${isoDate}"
+                        aria-label="Selecionar data ${formatDisplayDate(isoDate)}"
                     >
                         ${cell.value}
                     </button>
@@ -478,7 +480,7 @@ document.addEventListener("DOMContentLoaded", () => {
             row.innerHTML = `
                 <td class="py-3 px-4 text-center font-mono font-medium text-blue-600">${reservation.id}</td>
                 <td class="py-3 px-4 text-center">${reservation.guest_count}</td>
-                <td class="py-3 px-4 text-center">${reservation.check_in || "-"}
+                <td class="py-3 px-4 text-center">${reservation.check_in ? formatDisplayDate(reservation.check_in) : "-"}
                    ${reservation.status === "Checked-out" || hasUnresolvedSubmission(reservation) ? "" : `<button
                         type="button"
                         data-id="${reservation.id}"
@@ -491,7 +493,7 @@ document.addEventListener("DOMContentLoaded", () => {
                         </svg>
                     </button>`}
                 </td>
-                <td class="py-3 px-4 text-center">${reservation.check_out || "-"}</td>
+                <td class="py-3 px-4 text-center">${reservation.check_out ? formatDisplayDate(reservation.check_out) : "-"}</td>
                 <td class="py-3 px-4 text-center">
                     <span
                         class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-700 border border-amber-200"
@@ -727,17 +729,31 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    // Por extenso, para se confirmar a data antes de a comunicar.
+    function showCheckoutDateText() {
+        const iso = checkoutDate.value;
+        if (!iso) {
+            checkoutDateText.textContent = "";
+            return;
+        }
+        checkoutDateText.textContent = dataExiste(iso)
+            ? new Date(`${iso}T00:00:00`).toLocaleDateString("pt-PT", {
+                weekday: "long", day: "numeric", month: "long", year: "numeric"
+            })
+            : "Esta data não existe.";
+    }
+    checkoutDate.addEventListener("input", showCheckoutDateText);
+
     function openCheckoutModal(reservation) {
         const today = localIsoDate();
         checkoutReservation = reservation;
         checkoutReservationLabel.textContent = reservation.id;
-        checkoutDate.min = reservation.check_in || "";
-        checkoutDate.max = today;
         // O check_out previsto é só uma sugestão; uma data futura não pode ser comunicada.
         checkoutDate.value = reservation.check_out && reservation.check_out <= today
             ? reservation.check_out
             : "";
         checkoutError.textContent = "";
+        showCheckoutDateText();
         checkoutModal.showModal();
     }
 
@@ -755,6 +771,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
     checkoutForm.addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (!checkoutDate.value || !dataExiste(checkoutDate.value)) {
+            checkoutError.textContent = "Indique uma data de saída válida.";
+            return;
+        }
         if (
             document.body.dataset.sibaEnvironment === "prod" &&
             !window.confirm("Vai comunicar a saída ao SIBA de PRODUÇÃO. Confirmar?")

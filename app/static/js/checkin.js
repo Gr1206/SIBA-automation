@@ -1,4 +1,5 @@
 import { postJSON } from "./helpers/utils.js?v=2";
+import { criarCampoData, dataExiste } from "./helpers/campoData.js";
 document.addEventListener("DOMContentLoaded", () => {
     let hospedes = [criarHospede()];
     let indiceAtual = 0;
@@ -10,7 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function criarHospede() {
         return {
-            full_name: "",
+            first_name: "",
+            surname: "",
             birth_date: "",
             nationality: "",
             country_of_residence: "",
@@ -56,7 +58,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function normalizarHospede(hospede) {
         return {
-            full_name: hospede.full_name || hospede.nome || "",
+            first_name: hospede.first_name || "",
+            surname: hospede.surname || "",
             birth_date: hospede.birth_date || hospede.nascimento || "",
             nationality: hospede.nationality || hospede.nacionalidade || "",
             country_of_residence: hospede.country_of_residence || hospede.paisResidencia || "",
@@ -73,7 +76,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const saveStatus = document.getElementById("checkin-save-status");
     const btnSendSiba = document.getElementById("btn-sendSiba");
     const inputNome = document.getElementById("campo-nome");
-    const inputNascimento = document.getElementById("campo-nascimento");
+    const inputApelido = document.getElementById("campo-apelido");
+    const inputNascimento = criarCampoData(document.getElementById("campo-nascimento"));
     const inputNacionalidade = document.getElementById("campo-nacionalidade");
     const inputPaisResidencia = document.getElementById("campo-pais-residencia");
     const inputCidadeResidencia = document.getElementById("campo-cidade-residencia");
@@ -100,7 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function definirBloqueio(ativo, entradaComunicada = false) {
         bloqueado = ativo;
         for (const elemento of [
-            inputNome, inputNascimento, inputNacionalidade, inputPaisResidencia,
+            inputNome, inputApelido, inputNascimento, inputNacionalidade, inputPaisResidencia,
             inputCidadeResidencia, inputTipoDocumento, inputDoc, inputPaisEmissao,
             btnAdd, btnRemove, btnSave
         ]) {
@@ -164,7 +168,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function salvarAtual() {
         if (hospedes[indiceAtual]) {
-            hospedes[indiceAtual].full_name = inputNome.value;
+            hospedes[indiceAtual].first_name = inputNome.value;
+            hospedes[indiceAtual].surname = inputApelido.value;
             hospedes[indiceAtual].birth_date = inputNascimento.value;
             hospedes[indiceAtual].nationality = inputNacionalidade.value;
             hospedes[indiceAtual].country_of_residence = inputPaisResidencia.value;
@@ -183,7 +188,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     for (const campo of [
-        inputNome, inputNascimento, inputNacionalidade, inputPaisResidencia,
+        inputNome, inputApelido, inputNascimento, inputNacionalidade, inputPaisResidencia,
         inputCidadeResidencia, inputTipoDocumento, inputDoc, inputPaisEmissao
     ]) {
         campo.addEventListener("input", registarEdicao);
@@ -192,7 +197,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function validarHospedes(mostrarErro = true) {
         const camposObrigatorios = [
-            ["full_name", "nome completo"],
+            ["surname", "apelido"],
             ["birth_date", "data de nascimento"],
             ["nationality", "nacionalidade"],
             ["country_of_residence", "país de residência"],
@@ -214,6 +219,28 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
                 return false;
             }
+
+            // Anterior a hoje, na hora local; o servidor volta a confirmar.
+            const agora = new Date();
+            const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+            const nascimento = new Date(`${hospede.birth_date}T00:00:00`);
+            if (!dataExiste(hospede.birth_date) || nascimento >= hoje || nascimento.getFullYear() < 1900) {
+                if (mostrarErro) {
+                    indiceAtual = index;
+                    renderizar();
+                    alert(`A data de nascimento do Hóspede ${index + 1} não é válida. Tem de ser anterior a hoje.`);
+                }
+                return false;
+            }
+
+            // Há documentos só com um nome, mas o mais provável é ser esquecimento.
+            if (mostrarErro && !hospede.first_name.trim()) {
+                indiceAtual = index;
+                renderizar();
+                if (!window.confirm(`O Hóspede ${index + 1} não tem nome próprio. O documento só tem mesmo um nome?`)) {
+                    return false;
+                }
+            }
         }
 
         return true;
@@ -221,7 +248,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderizar() {
         const atual = hospedes[indiceAtual];
-        inputNome.value = atual ? atual.full_name || atual.nome || "" : "";
+        inputNome.value = atual ? atual.first_name || "" : "";
+        inputApelido.value = atual ? atual.surname || "" : "";
         inputNascimento.value = atual ? atual.birth_date || atual.nascimento || "" : "";
         inputNacionalidade.value = atual ? atual.nationality || atual.nacionalidade || "" : "";
         inputPaisResidencia.value = atual ? atual.country_of_residence || atual.paisResidencia || "" : "";

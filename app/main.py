@@ -13,6 +13,7 @@ from app.db.session import (
     ensure_submission_tracking_columns,
     ensure_reservation_statuses,
     drop_reservation_guest_name,
+    split_guest_full_name,
     SessionLocal,
 )
 from app.exceptions.expiredSession import SessionExpiredException
@@ -24,6 +25,7 @@ ensure_user_profile_columns()
 ensure_submission_tracking_columns()
 ensure_reservation_statuses()
 #drop_reservation_guest_name()
+split_guest_full_name()
 with SessionLocal() as db:
     deleteOneYearData(db)
 
